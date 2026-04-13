@@ -1,0 +1,12 @@
+### 第二步：人工干预并恢复生成
+POST http://127.0.0.1:8000/resume_research
+Content-Type: application/json
+
+{
+    "thread_id": "task-001",
+    "human_edited_state": {
+        "sentiment_score": {
+            "overall": "极度悲观 (Negative) - 人工分析师批注：虽然股价看起来很高，但根据内线消息，其供应链面临巨大断裂风险，建议强烈看空！"
+        }
+    }
+}
