@@ -1,0 +1,91 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: fin_agent
+      POSTGRES_USER: fin_agent
+      POSTGRES_PASSWORD: fin_agent
+    ports: ["5432:5432"]
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fin_agent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports: ["6379:6379"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    env_file: [.env.compose]
+    ports: ["8000:8000"]
+    volumes: ["./data:/workspace/data:ro", "./faiss_index:/workspace/faiss_index:ro", "./artifacts/ingestion:/workspace/artifacts/ingestion:ro", "artifact_data:/workspace/runtime_artifacts"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  worker-interactive:
+    build: .
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "interactive", "--concurrency=2", "--loglevel=INFO"]
+    env_file: [.env.compose]
+    volumes: ["./data:/workspace/data:ro", "./faiss_index:/workspace/faiss_index:ro", "./artifacts/ingestion:/workspace/artifacts/ingestion:ro", "artifact_data:/workspace/runtime_artifacts"]
+    depends_on: {api: {condition: service_started}}
+
+  worker-research:
+    build: .
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "research", "--concurrency=1", "--loglevel=INFO"]
+    env_file: [.env.compose]
+    volumes: ["./data:/workspace/data:ro", "./faiss_index:/workspace/faiss_index:ro", "./artifacts/ingestion:/workspace/artifacts/ingestion:ro", "artifact_data:/workspace/runtime_artifacts"]
+    depends_on: {api: {condition: service_started}}
+
+  worker-batch:
+    build: .
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "ingestion,evaluation", "--concurrency=1", "--loglevel=INFO"]
+    env_file: [.env.compose]
+    volumes: ["./data:/workspace/data:ro", "./faiss_index:/workspace/faiss_index:ro", "./artifacts/ingestion:/workspace/artifacts/ingestion:ro", "artifact_data:/workspace/runtime_artifacts"]
+    depends_on: {api: {condition: service_started}}
+
+  beat:
+    build: .
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "--loglevel=INFO"]
+    env_file: [.env.compose]
+    depends_on: {api: {condition: service_started}}
+
+  frontend:
+    build: ./frontend
+    ports: ["8080:80"]
+    depends_on: {api: {condition: service_started}}
+
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+    depends_on: {api: {condition: service_started}}
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
+
+volumes:
+  postgres_data:
+  redis_data:
+  artifact_data:

@@ -1,0 +1,9 @@
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db
+celerybeat-schedule*
+artifacts/tmp/
+frontend/node_modules/
+frontend/dist/
